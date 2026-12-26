@@ -33,6 +33,24 @@ const MACOS_BUNDLE_ID: &str = "com.tencent.codebuddycn";
 #[cfg(target_os = "macos")]
 const MACOS_APP_NAMES: [&str; 2] = ["WorkBuddy Code CN.app", "CodeBuddy CN.app"];
 
+/// Windows 下 CN 客户端安装目录名（新名优先，旧名兜底）。
+/// 官方 2026-12 升级后将安装目录从 `%LOCALAPPDATA%\Programs\CodeBuddy CN`
+/// 改为 `%LOCALAPPDATA%\Programs\WorkBuddy Code CN`，但用户数据目录仍为
+/// `%APPDATA%\CodeBuddy CN`（见 vscode_cn_inject.rs），故仅安装/进程侧适配新名。
+const WINDOWS_CN_DIR_NAMES: [&str; 2] = ["WorkBuddy Code CN", "CodeBuddy CN"];
+
+/// Windows 下 CN 客户端主程序映像名（不含 `.exe`）。
+/// 新版主进程为 `WorkBuddy Code CN.exe`，旧版为 `CodeBuddy CN.exe`。
+const WINDOWS_CN_IMAGE_STEMS: [&str; 2] = ["WorkBuddy Code CN", "CodeBuddy CN"];
+
+/// Windows 下 CN 客户端候选 exe 文件名。
+/// 新版目录内也可能仍使用 `CodeBuddy.exe`，需配合安装目录名共同判定。
+const WINDOWS_CN_EXE_NAMES: [&str; 3] = [
+    "WorkBuddy Code CN.exe",
+    "CodeBuddy CN.exe",
+    "CodeBuddy.exe",
+];
+
 fn state_path() -> PathBuf {
     store_dir().join(STATE_FILE)
 }
@@ -230,23 +248,29 @@ fn windows_image_stem(name: &str) -> &str {
     }
 }
 
-/// 精确映像名：`CodeBuddy CN`（忽略 .exe / 路径 / 大小写）。
+/// 精确映像名：`WorkBuddy Code CN.exe` 或 `CodeBuddy CN.exe`（忽略 .exe / 路径 / 大小写）。
+/// 新版客户端改名后主进程名为 `WorkBuddy Code CN.exe`，旧名保留以兼容未升级的安装。
 #[cfg_attr(not(any(test, target_os = "windows")), allow(dead_code))]
 fn is_codebuddy_cn_image_name(name: &str) -> bool {
-    windows_image_stem(name).eq_ignore_ascii_case("CodeBuddy CN")
+    let stem = windows_image_stem(name);
+    WINDOWS_CN_IMAGE_STEMS
+        .iter()
+        .any(|cn| stem.eq_ignore_ascii_case(cn))
 }
 
 fn is_plain_codebuddy_image_name(name: &str) -> bool {
     windows_image_stem(name).eq_ignore_ascii_case("CodeBuddy")
 }
 
-/// 路径是否含独立目录分量 `CodeBuddy CN`（安装目录，不是国际版 `CodeBuddy`）。
+/// 路径是否含独立目录分量 `WorkBuddy Code CN` 或 `CodeBuddy CN`
+/// （CN 安装目录，不是国际版 `CodeBuddy`）。
 fn path_contains_codebuddy_cn_dir(path: &str) -> bool {
     path.split(['\\', '/'])
-        .any(|part| part.eq_ignore_ascii_case("CodeBuddy CN"))
+        .any(|part| WINDOWS_CN_DIR_NAMES.iter().any(|dir| part.eq_ignore_ascii_case(dir)))
 }
 
-/// Windows CN 可执行文件：`CodeBuddy CN.exe`，或位于 `CodeBuddy CN\` 目录下的 `CodeBuddy.exe`。
+/// Windows CN 可执行文件：`WorkBuddy Code CN.exe` / `CodeBuddy CN.exe`，
+/// 或位于 `WorkBuddy Code CN\` / `CodeBuddy CN\` 目录下的 `CodeBuddy.exe`。
 /// 国际版 `%LOCALAPPDATA%\Programs\CodeBuddy\CodeBuddy.exe` 不算。
 #[cfg_attr(not(any(test, target_os = "windows")), allow(dead_code))]
 fn is_codebuddy_cn_windows_exe(path: &str) -> bool {
@@ -363,11 +387,12 @@ fn windows_cn_fallback_exe_candidates(
             out.push(p);
         }
     };
-    let folders = ["CodeBuddy CN"];
-    let exe_names = ["CodeBuddy CN.exe", "CodeBuddy.exe"];
+    // 新旧安装目录 × 候选 exe 名全组合，新名在前；push 闭包自动去重。
+    let folders = WINDOWS_CN_DIR_NAMES;
+    let exe_names = WINDOWS_CN_EXE_NAMES;
     let mut push_install = |base: PathBuf| {
-        for folder in folders {
-            for exe in exe_names {
+        for &folder in folders {
+            for &exe in exe_names {
                 push(base.join(folder).join(exe));
             }
         }
@@ -430,7 +455,7 @@ fn is_existing_cn_exe(path: &Path) -> bool {
 #[cfg(target_os = "windows")]
 fn windows_cn_cim_process_script() -> &'static str {
     "Get-CimInstance Win32_Process -ErrorAction SilentlyContinue | \
-         Where-Object { $_.Name -eq 'CodeBuddy CN.exe' -or $_.Name -eq 'CodeBuddy.exe' } | \
+         Where-Object { $_.Name -in @('WorkBuddy Code CN.exe', 'CodeBuddy CN.exe', 'CodeBuddy.exe') } | \
          ForEach-Object { '{0}|{1}|{2}' -f $_.ProcessId, $_.Name, $_.ExecutablePath }"
 }
 
@@ -446,9 +471,11 @@ fn windows_cn_process_rows() -> Vec<process::WindowsProcessRow> {
             return rows;
         }
     }
+    // tasklist 兜底同样遍历新旧映像名。
     let mut rows = Vec::new();
-    rows.extend(process::windows_tasklist_image_rows("CodeBuddy CN.exe"));
-    rows.extend(process::windows_tasklist_image_rows("CodeBuddy.exe"));
+    for exe_name in WINDOWS_CN_EXE_NAMES {
+        rows.extend(process::windows_tasklist_image_rows(exe_name));
+    }
     rows.into_iter()
         .filter(|row| row.pid != self_pid && keep_windows_cn_row(row))
         .collect()
@@ -475,7 +502,7 @@ fn windows_cn_registry_exe_candidates() -> Vec<PathBuf> {
     let script = r#"
 $ErrorActionPreference = 'SilentlyContinue'
 $out = @()
-$names = @('CodeBuddy CN.exe', 'CodeBuddy.exe')
+$names = @('WorkBuddy Code CN.exe', 'CodeBuddy CN.exe', 'CodeBuddy.exe')
 $appHives = @(
   'HKCU:\SOFTWARE\Microsoft\Windows\CurrentVersion\App Paths',
   'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\App Paths',
@@ -503,13 +530,14 @@ foreach ($hive in $unHives) {
     if (-not $dn) { return }
     $dnl = [string]$dn
     if ($dnl -match 'workbuddy-switch|wb-switch') { return }
-    if ($dnl -notmatch 'CodeBuddy CN') { return }
+    if ($dnl -notmatch 'WorkBuddy Code CN|CodeBuddy CN') { return }
     $icon = $_.GetValue('DisplayIcon')
     if ($icon) { $out += [string]$icon }
     $loc = $_.GetValue('InstallLocation')
     if ($loc) {
-      $out += [string](Join-Path $loc 'CodeBuddy CN.exe')
-      $out += [string](Join-Path $loc 'CodeBuddy.exe')
+      foreach ($exeName in $names) {
+        $out += [string](Join-Path $loc $exeName)
+      }
     }
   }
 }
@@ -933,7 +961,7 @@ pub fn launch_codebuddy_cn() -> Result<(), String> {
     #[cfg(target_os = "windows")]
     {
         let exe = windows_cn_exe_path_resolved().ok_or_else(|| {
-            "未找到 CodeBuddy CN 程序（尝试路径: %LOCALAPPDATA%\\Programs\\CodeBuddy CN\\CodeBuddy CN.exe）。请在 Windows 上打开 CodeBuddy CN 后重试。".to_string()
+            "未找到 CodeBuddy CN 程序（尝试路径: %LOCALAPPDATA%\\Programs\\WorkBuddy Code CN\\WorkBuddy Code CN.exe 或 %LOCALAPPDATA%\\Programs\\CodeBuddy CN\\CodeBuddy CN.exe）。请在 Windows 上打开 CodeBuddy CN 后重试。".to_string()
         })?;
         if !is_existing_cn_exe(&exe) {
             return Err(format!(
@@ -1209,6 +1237,9 @@ mod tests {
         assert!(is_codebuddy_cn_image_name(
             r"D:\Users\Zhou\AppData\Local\Programs\CodeBuddy CN\CodeBuddy CN.exe"
         ));
+        // 官方 2026-12 改名后的新进程名同样属于 CN IDE。
+        assert!(is_codebuddy_cn_image_name("WorkBuddy Code CN.exe"));
+        assert!(is_codebuddy_cn_image_name("workbuddy code cn"));
         assert!(!is_codebuddy_cn_image_name("CodeBuddy.exe"));
         assert!(!is_codebuddy_cn_image_name("CodeBuddy"));
         assert!(!is_codebuddy_cn_image_name("WorkBuddy.exe"));
@@ -1253,9 +1284,38 @@ mod tests {
         assert!(s.iter().any(|p| p.contains("Programs") && p.contains("CodeBuddy CN.exe")));
         assert!(s.iter().any(|p| p.contains("CodeBuddy CN") && p.contains("CodeBuddy.exe")));
         assert!(s.iter().any(|p| p.contains("Program Files") && p.contains("CodeBuddy CN.exe")));
+        // 新版安装目录 `WorkBuddy Code CN` 及其主程序名必须能被候选路径覆盖。
+        assert!(s.iter().any(|p| {
+            p.contains("Programs")
+                && p.contains("WorkBuddy Code CN")
+                && p.contains("WorkBuddy Code CN.exe")
+        }));
+        assert!(s.iter().any(|p| {
+            p.contains("Programs")
+                && p.contains("WorkBuddy Code CN")
+                && p.contains("CodeBuddy.exe")
+        }));
         assert!(!s.iter().any(|p| {
             p.contains("CodeBuddy.exe") && !path_contains_codebuddy_cn_dir(p)
         }));
+    }
+
+    #[test]
+    fn windows_cn_new_dir_rows_are_kept_and_international_still_dropped() {
+        let stdout = "\
+1001|workbuddy-switch|C:\\apps\\workbuddy-switch.exe
+1002|CodeBuddy|D:\\Programs\\CodeBuddy\\CodeBuddy.exe
+1003|WorkBuddy Code CN|C:\\Users\\Zhou\\AppData\\Local\\Programs\\WorkBuddy Code CN\\WorkBuddy Code CN.exe
+1004|CodeBuddy|C:\\Users\\Zhou\\AppData\\Local\\Programs\\WorkBuddy Code CN\\CodeBuddy.exe
+1005|crashpad_handler|C:\\x\\crashpad_handler.exe
+1006|CodeBuddy CN|D:\\Users\\Zhou\\AppData\\Local\\Programs\\CodeBuddy CN\\CodeBuddy CN.exe
+";
+        let kept: Vec<u32> = process::parse_windows_process_rows(stdout)
+            .into_iter()
+            .filter(keep_windows_cn_row)
+            .map(|row| row.pid)
+            .collect();
+        assert_eq!(kept, vec![1003, 1004, 1006]);
     }
 
     #[test]
