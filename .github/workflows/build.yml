@@ -112,7 +112,7 @@ jobs:
     # 否则 build 失败 → 依赖它的 release 也会被跳过 → 打不出 Release。
     env:
       HAS_NPM_TOKEN: ${{ secrets.NPM_TOKEN != '' }}
-      HAS_SIGNING_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY != '' }}
+          # Fork 无上游签名密钥：不设置 env，避免 Tauri 尝试解码空私钥而失败
       # 桌面产物名 = src-tauri/tauri.conf.json 里的 productName。
       # ⚠️ 改了 productName 必须同步改这里（以及 scripts/make-dmg.sh、scripts/fix-app.sh），
       #    否则 Tauri 产出的文件名与下面 test -f / make-dmg 的期望对不上，CI 直接失败。
@@ -226,8 +226,7 @@ jobs:
       - name: Build desktop app
         shell: bash
         env:
-          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
-          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+          # Fork 无上游签名密钥：不设置 env，避免 Tauri 尝试解码空私钥而失败
         run: |
           VER="${GITHUB_REF_NAME#v}"
           if ! [[ "$VER" =~ ^[0-9] ]]; then
@@ -415,7 +414,7 @@ jobs:
   docker:
     name: Publish Docker image (GHCR)
     runs-on: ubuntu-latest
-    if: startsWith(github.ref, 'refs/tags/v') || github.event_name == 'workflow_dispatch'
+    if: startsWith(github.ref, 'refs/tags/v')
     permissions:
       contents: read
       packages: write
