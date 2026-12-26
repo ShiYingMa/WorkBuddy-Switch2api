@@ -255,7 +255,7 @@ fn is_codebuddy_cn_image_name(name: &str) -> bool {
     let stem = windows_image_stem(name);
     WINDOWS_CN_IMAGE_STEMS
         .iter()
-        .any(|cn| stem.eq_ignore_ascii_case(cn))
+        .any(|&cn| stem.eq_ignore_ascii_case(cn))
 }
 
 fn is_plain_codebuddy_image_name(name: &str) -> bool {
@@ -266,7 +266,7 @@ fn is_plain_codebuddy_image_name(name: &str) -> bool {
 /// （CN 安装目录，不是国际版 `CodeBuddy`）。
 fn path_contains_codebuddy_cn_dir(path: &str) -> bool {
     path.split(['\\', '/'])
-        .any(|part| WINDOWS_CN_DIR_NAMES.iter().any(|dir| part.eq_ignore_ascii_case(dir)))
+        .any(|part| WINDOWS_CN_DIR_NAMES.iter().any(|&dir| part.eq_ignore_ascii_case(dir)))
 }
 
 /// Windows CN 可执行文件：`WorkBuddy Code CN.exe` / `CodeBuddy CN.exe`，
@@ -391,8 +391,8 @@ fn windows_cn_fallback_exe_candidates(
     let folders = WINDOWS_CN_DIR_NAMES;
     let exe_names = WINDOWS_CN_EXE_NAMES;
     let mut push_install = |base: PathBuf| {
-        for &folder in folders {
-            for &exe in exe_names {
+        for folder in folders {
+            for exe in exe_names {
                 push(base.join(folder).join(exe));
             }
         }
