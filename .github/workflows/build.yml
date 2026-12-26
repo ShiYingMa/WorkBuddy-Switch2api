@@ -225,8 +225,7 @@ jobs:
       # 桌面 App（mac app / nsis exe / deb + AppImage）
       - name: Build desktop app
         shell: bash
-        env:
-          # Fork 无上游签名密钥：不设置 env，避免 Tauri 尝试解码空私钥而失败
+        # Fork 无上游签名密钥：不设置 TAURI_SIGNING_PRIVATE_KEY env，避免 Tauri 解码空私钥失败
         run: |
           VER="${GITHUB_REF_NAME#v}"
           if ! [[ "$VER" =~ ^[0-9] ]]; then
