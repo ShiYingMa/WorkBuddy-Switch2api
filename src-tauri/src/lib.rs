@@ -104,7 +104,10 @@ pub fn run() {
 
     let mut builder = tauri::Builder::default()
         .plugin(tauri_plugin_opener::init())
-        .plugin(tauri_plugin_updater::Builder::new().build())
+        // 本 fork 为本地适配补丁版：tauri.conf.json 已移除 plugins.updater（无签名密钥），
+        // 若仍注册 updater 插件，启动时反序列化 plugins.updater=null 会直接 panic。
+        // 更新检查走 Rust 后端 update_check，不依赖该插件。
+        // .plugin(tauri_plugin_updater::Builder::new().build())
         .plugin(tauri_plugin_notification::init())
         .plugin(tauri_plugin_clipboard_manager::init())
         .plugin(tauri_plugin_dialog::init());
